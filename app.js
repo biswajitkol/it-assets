@@ -1,0 +1,136 @@
+// Microsoft sign-in, reading IT_Assets.xlsx from SharePoint, and opening a local Excel file.
+(() => {
+  const cfg = window.ITD_CONFIG || {};
+  const $ = (id) => document.getElementById(id);
+  const ui = {
+    status: $('itd-status'), signin: $('itd-signin'), refresh: $('itd-refresh'),
+    signout: $('itd-signout'), file: $('itd-file'), user: $('itd-user'),
+  };
+  const show = (el, on) => { if (el) el.hidden = !on; };
+  const say = (text, kind) => { ui.status.textContent = text; ui.status.dataset.kind = kind || ''; };
+  const SCOPES = ['Files.Read.All'];
+
+  // ---- Excel -> tab-separated text the dashboard reads ----
+  function workbookToText(buf) {
+    const wb = XLSX.read(buf, {type: 'array', cellNF: true});
+    for (const name of wb.SheetNames) {
+      const ws = wb.Sheets[name];
+      if (!ws['!ref']) continue;
+      const range = XLSX.utils.decode_range(ws['!ref']);
+      const lines = [];
+      for (let r = range.s.r; r <= range.e.r; r++) {
+        const cells = [];
+        for (let c = range.s.c; c <= range.e.c; c++) {
+          const cell = ws[XLSX.utils.encode_cell({r, c})];
+          let v = '';
+          if (cell && cell.v != null) {
+            if (cell.t === 'n' && cell.z && XLSX.SSF.is_date(cell.z)) {
+              const d = XLSX.SSF.parse_date_code(cell.v);
+              v = `${d.m}/${d.d}/${d.y}`;
+            } else if (cell.t === 'd' && cell.v instanceof Date) {
+              v = `${cell.v.getMonth() + 1}/${cell.v.getDate()}/${cell.v.getFullYear()}`;
+            } else if (cell.t === 'b') v = cell.v ? 'TRUE' : 'FALSE';
+            else v = cell.w != null ? cell.w : String(cell.v);
+          }
+          cells.push(String(v).replace(/[\t\r\n]+/g, ' '));
+        }
+        if (cells.some((x) => x.trim())) lines.push(cells.join('\t'));
+      }
+      const h = lines.findIndex((l) => l.split('\t').map((s) => s.trim()).includes('Asset type'));
+      if (h >= 0) {
+        // make sure the header line is found by the reader even if "Asset type" is the first/last column
+        lines[h] = '\t' + lines[h] + '\t';
+        for (let i = h + 1; i < lines.length; i++) lines[i] = '\t' + lines[i] + '\t';
+        return lines.slice(h).join('\n');
+      }
+    }
+    throw new Error('No sheet with an "Asset type" column was found in this file.');
+  }
+
+  function loadBuffer(buf, label) {
+    let n;
+    try { n = window.dash._setText(workbookToText(buf)); }
+    catch (e) { window.dash._setStatus('error', e.message); say('Could not read the file: ' + e.message, 'bad'); return; }
+    if (n < 0) say('Could not read the file. Check it is the asset export with an "Asset type" column.', 'bad');
+    else say(`${n.toLocaleString('en-IN')} assets · ${label}`, 'ok');
+  }
+
+  // ---- open a local Excel file (works without sign-in) ----
+  ui.file.addEventListener('change', async () => {
+    const f = ui.file.files[0];
+    if (!f) return;
+    say('Reading ' + f.name + '…');
+    loadBuffer(await f.arrayBuffer(), `from ${f.name} (opened on this computer)`);
+    ui.file.value = '';
+  });
+
+  // ---- Microsoft sign-in ----
+  const configured = cfg.clientId && !/PASTE/i.test(cfg.clientId) && cfg.tenantId && !/PASTE/i.test(cfg.tenantId);
+  if (!configured) {
+    window.dash._setStatus('missing', 'Not connected');
+    say('Microsoft sign-in is not set up yet (see SETUP.md). You can still open an Excel export below.', 'warn');
+    return;
+  }
+  if (typeof msal === 'undefined') { say('The sign-in library did not load. Check your internet connection or that cdn.jsdelivr.net is not blocked on your network.', 'bad'); return; }
+
+  const pca = new msal.PublicClientApplication({
+    auth: {
+      clientId: cfg.clientId,
+      authority: `https://login.microsoftonline.com/${cfg.tenantId}`,
+      redirectUri: cfg.redirectUri || (location.origin + location.pathname),
+    },
+    cache: {cacheLocation: 'sessionStorage'},
+  });
+
+  async function token(account) {
+    try {
+      return (await pca.acquireTokenSilent({scopes: SCOPES, account})).accessToken;
+    } catch (e) {
+      if (e instanceof msal.InteractionRequiredAuthError) {
+        await pca.acquireTokenRedirect({scopes: SCOPES, account});
+        return new Promise(() => {}); // page is navigating away
+      }
+      throw e;
+    }
+  }
+
+  async function loadFromSharePoint(account) {
+    window.dash._setStatus('loading');
+    say('Loading the asset register from SharePoint…');
+    try {
+      const t = await token(account);
+      const path = cfg.filePath.split('/').map(encodeURIComponent).join('/');
+      const r = await fetch(`https://graph.microsoft.com/v1.0/drives/${cfg.driveId}/root:/${path}`, {headers: {Authorization: 'Bearer ' + t}});
+      if (r.status === 404) throw new Error(`The file "${cfg.filePath}" was not found in IT Portal › Site Assets. It may have been renamed or moved.`);
+      if (r.status === 403 || r.status === 401) throw new Error('Your account does not have access to the asset file in IT Portal. Ask IT to give you read access to the IT Portal site.');
+      if (!r.ok) throw new Error(`SharePoint answered ${r.status}.`);
+      const item = await r.json();
+      const f = await fetch(item['@microsoft.graph.downloadUrl']);
+      if (!f.ok) throw new Error(`Download failed (${f.status}).`);
+      const when = item.lastModifiedDateTime ? new Date(item.lastModifiedDateTime).toLocaleString('en-IN', {dateStyle: 'medium', timeStyle: 'short'}) : '';
+      const who = item.lastModifiedBy && item.lastModifiedBy.user ? item.lastModifiedBy.user.displayName : '';
+      loadBuffer(await f.arrayBuffer(), `file updated ${when}${who ? ' by ' + who : ''}`);
+    } catch (e) {
+      window.dash._setStatus('error', e.message);
+      say(e.message, 'bad');
+    }
+  }
+
+  ui.signin.addEventListener('click', () => pca.loginRedirect({scopes: SCOPES}));
+
+  pca.handleRedirectPromise().then((res) => {
+    const account = (res && res.account) || pca.getAllAccounts()[0];
+    if (!account) {
+      window.dash._setStatus('missing', 'Sign in to load');
+      show(ui.signin, true);
+      say('Sign in with your Praxis Microsoft account to load the asset register.');
+      return;
+    }
+    pca.setActiveAccount(account);
+    ui.user.textContent = account.name || account.username;
+    show(ui.user, true); show(ui.refresh, true); show(ui.signout, true); show(ui.signin, false);
+    ui.refresh.onclick = () => loadFromSharePoint(account);
+    ui.signout.onclick = () => pca.logoutRedirect({account});
+    loadFromSharePoint(account);
+  }).catch((e) => { say('Sign-in failed: ' + (e.errorMessage || e.message), 'bad'); show(ui.signin, true); });
+})();

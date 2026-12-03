@@ -1,0 +1,769 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>IT Assets Dashboard · Praxis</title>
+<link rel="icon" href="praxis-logo.png">
+<style>
+:root {
+  --color-bg: #f5f5f2; --color-panel: #ffffff; --color-fg: #1b1b1b; --color-fg-muted: #5f6166;
+  --color-border-line: #e1e1dc; --color-bad: #b3261e; --color-warn: #9a5800; --color-ok: #1e7b46;
+  --cds-border: #d6d6d0; --cds-chart-grid: #ebebe6; --cds-chart-muted: #b6b6b0; --cds-chart-status-critical: #c8203f;
+  --cds-text-secondary: #66686d; --cds-surface-popover: #ffffff; --cds-shadow-popover: 0 6px 20px rgba(0,0,0,.14);
+  --cds-radius: 8px; --cds-font-weight-medium: 600;
+  --cds-font-size-caption: 12px; --cds-font-size-body: 14px; --cds-font-size-heading: 16px; --cds-font-size-title: 28px;
+  --cds-gap-xs: 4px; --cds-gap-sm: 8px; --cds-gap-md: 12px; --cds-gap-lg: 16px; --cds-gap-xl: 28px;
+  --cds-pad-xs: 4px; --cds-pad-sm: 8px; --cds-pad-md: 12px; --cds-pad-lg: 16px;
+  --font-anthropic-sans: "Segoe UI", system-ui, -apple-system, Roboto, Arial, sans-serif;
+  --font-anthropic-serif: Georgia, "Times New Roman", serif;
+}
+html, body { margin: 0; background: var(--color-bg); }
+.itd-page { max-width: 1200px; margin: 0 auto; padding: 20px 16px 48px; font-size: 14px; }
+.itd-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 16px; font-family: var(--font-anthropic-sans); font-size: 13px; color: var(--color-fg-muted); }
+.itd-bar #itd-status { flex: 1 1 260px; min-width: 0; }
+.itd-bar #itd-status[data-kind="bad"] { color: var(--color-bad); }
+.itd-bar #itd-status[data-kind="warn"] { color: var(--color-warn); }
+.itd-bar #itd-user { color: var(--color-fg); font-weight: 600; }
+.itd-bar button, .itd-bar label.itd-open { font: inherit; padding: 5px 12px; border: 1px solid var(--color-border-line); border-radius: 6px; background: #fff; color: var(--color-fg); cursor: pointer; }
+.itd-bar button.itd-primary { background: #000; color: #fff; border-color: #000; }
+.itd-bar button:hover, .itd-bar label.itd-open:hover { border-color: #999; }
+.itd-bar input[type=file] { display: none; }
+.dash-skeleton { display: inline-block; min-width: 2.5em; min-height: 1em; border-radius: 4px; background: linear-gradient(90deg, #e9e9e4, #f4f4f0, #e9e9e4); background-size: 200% 100%; animation: itd-sk 1.2s infinite linear; color: transparent !important; }
+@keyframes itd-sk { to { background-position: -200% 0; } }
+[hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<div class="itd-page">
+  <div class="itd-bar" role="status">
+    <span id="itd-status">Starting…</span>
+    <span id="itd-user" hidden></span>
+    <button type="button" id="itd-signin" class="itd-primary" hidden>Sign in with Microsoft</button>
+    <button type="button" id="itd-refresh" hidden>Refresh</button>
+    <label class="itd-open" title="Open an Excel export from your computer">Open Excel file<input type="file" id="itd-file" accept=".xlsx,.xls,.csv"></label>
+    <button type="button" id="itd-signout" hidden>Sign out</button>
+  </div>
+<script src="config.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/d3@7.9.0/dist/d3.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@azure/msal-browser@2.39.0/lib/msal-browser.min.js"></script>
+<script>
+// fallback to a local lib folder if the CDN is blocked
+if (!window.d3) document.write('<script src="lib/d3.min.js"><\/script>');
+if (!window.XLSX) document.write('<script src="lib/xlsx.full.min.js"><\/script>');
+if (!window.msal) document.write('<script src="lib/msal-browser.min.js"><\/script>');
+</script>
+<script src="shim.js"></script>
+<style>
+.itd { display: flex; flex-direction: column; gap: var(--cds-gap-xl); font-family: var(--font-anthropic-sans); color: var(--color-fg); }
+.itd h1 { font-family: var(--font-anthropic-serif); font-weight: 400; font-size: var(--cds-font-size-title); margin: 0; }
+.itd h2 { font-size: var(--cds-font-size-heading); font-weight: var(--cds-font-weight-medium); margin: 0 0 var(--cds-gap-xs); }
+.itd .itd-lede { margin: var(--cds-gap-xs) 0 0; color: var(--color-fg-muted); max-width: 70ch; }
+.itd .itd-lede b { color: var(--color-fg); font-weight: var(--cds-font-weight-medium); font-variant-numeric: tabular-nums; }
+.itd .itd-sub { color: var(--color-fg-muted); font-size: var(--cds-font-size-caption); margin: 0 0 var(--cds-gap-md); }
+.itd .itd-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: var(--cds-gap-md); }
+.itd .itd-card { background: var(--color-panel); border: 1px solid var(--color-border-line); border-radius: var(--cds-radius); padding: var(--cds-pad-lg); min-width: 0; }
+.itd .itd-kpi-label { font-size: var(--cds-font-size-caption); color: var(--color-fg-muted); }
+.itd .itd-kpi-value { font-family: var(--font-anthropic-serif); font-weight: 400; font-size: var(--cds-font-size-title); font-variant-numeric: tabular-nums; margin: var(--cds-gap-xs) 0; white-space: nowrap; }
+.itd .itd-kpi-note { font-size: var(--cds-font-size-caption); color: var(--color-fg-muted); }
+.itd .itd-bad { color: var(--color-bad); }
+.itd .itd-warn { color: var(--color-warn); }
+.itd .itd-ok { color: var(--color-ok); }
+.itd .itd-grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: var(--cds-gap-md); }
+.itd .itd-chart { position: relative; min-height: 120px; }
+.itd .itd-chart svg { display: block; overflow: visible; }
+.itd .itd-tick { font-size: var(--cds-font-size-caption); fill: var(--cds-text-secondary); }
+.itd .itd-val { font-size: var(--cds-font-size-caption); fill: var(--color-fg); font-variant-numeric: tabular-nums; }
+.itd .itd-tip { position: absolute; pointer-events: none; background: var(--cds-surface-popover); border: 1px solid var(--cds-border); box-shadow: var(--cds-shadow-popover); border-radius: var(--cds-radius); padding: var(--cds-pad-xs) var(--cds-pad-sm); font-size: var(--cds-font-size-caption); white-space: nowrap; z-index: 2; }
+.itd .itd-tip span { color: var(--cds-text-secondary); }
+.itd .itd-note { font-size: var(--cds-font-size-caption); color: var(--color-fg-muted); margin: var(--cds-gap-sm) 0 0; }
+.itd .itd-callout { border-left: 3px solid var(--color-warn); padding: var(--cds-pad-sm) var(--cds-pad-md); background: var(--color-panel); border-radius: var(--cds-radius); font-size: var(--cds-font-size-body); }
+.itd .itd-tablewrap { overflow-x: auto; }
+.itd table { width: 100%; border-collapse: collapse; font-size: var(--cds-font-size-caption); font-variant-numeric: tabular-nums; }
+.itd th { text-align: left; font-weight: var(--cds-font-weight-medium); color: var(--color-fg-muted); border-bottom: 1px solid var(--color-border-line); padding: var(--cds-pad-xs) var(--cds-pad-sm); white-space: nowrap; }
+.itd td { border-bottom: 1px solid var(--color-border-line); padding: var(--cds-pad-xs) var(--cds-pad-sm); vertical-align: top; }
+.itd td.itd-num, .itd th.itd-num { text-align: right; }
+.itd .itd-pill { display: inline-block; padding: 0 var(--cds-pad-sm); border-radius: 999px; border: 1px solid currentColor; font-size: var(--cds-font-size-caption); white-space: nowrap; }
+.itd .itd-controls { display: flex; flex-wrap: wrap; gap: var(--cds-gap-sm); margin-bottom: var(--cds-gap-md); }
+.itd .itd-search { flex: 1 1 200px; min-width: 0; font: inherit; font-size: var(--cds-font-size-body); padding: var(--cds-pad-xs) var(--cds-pad-sm); border: 1px solid var(--color-border-line); border-radius: var(--cds-radius); background-color: var(--color-bg); color: var(--color-fg); }
+.itd .itd-bar { height: 6px; background: var(--cds-chart-grid); border-radius: 3px; min-width: 60px; }
+.itd .itd-bar i { display: block; height: 100%; border-radius: 3px; }
+.itd .itd-muted { color: var(--color-fg-muted); }
+.itd .itd-brand { display: flex; align-items: center; gap: var(--cds-gap-lg); flex-wrap: wrap; background: #000; color: #fff; border-radius: var(--cds-radius); padding: var(--cds-pad-md) var(--cds-pad-lg); }
+.itd .itd-brand img { height: 64px; width: auto; display: block; }
+.itd .itd-brand-text { flex: 1 1 200px; min-width: 0; }
+.itd .itd-brand h1 { color: #fff; }
+.itd .itd-brand-sub { margin: var(--cds-gap-xs) 0 0; font-size: var(--cds-font-size-caption); color: #bbb; }
+.itd .itd-brand-rule { height: 3px; width: 48px; background: #c8203f; border-radius: 2px; margin-top: var(--cds-gap-sm); }
+.itd .itd-click tbody tr { cursor: pointer; }
+.itd .itd-click tbody tr:hover td { background: var(--color-bg); }
+.itd tr.itd-sel td { background: var(--color-bg); box-shadow: inset 0 -2px 0 #c8203f; }
+.itd .itd-chart g.itd-hit { cursor: pointer; }
+.itd .itd-chart g.itd-hit:hover rect:first-of-type { opacity: .8; }
+.itd .itd-chip { display: flex; align-items: center; flex-wrap: wrap; gap: var(--cds-gap-sm); font-size: var(--cds-font-size-caption); margin: 0 0 var(--cds-gap-sm); }
+.itd .itd-btn { font: inherit; font-size: var(--cds-font-size-caption); padding: 2px var(--cds-pad-sm); border: 1px solid var(--color-border-line); border-radius: var(--cds-radius); background-color: var(--color-bg); color: var(--color-fg); cursor: pointer; }
+.itd .itd-check { display: inline-flex; align-items: center; gap: var(--cds-gap-xs); font-size: var(--cds-font-size-caption); color: var(--color-fg-muted); }
+.itd .itd-detail { border: 1px solid #c8203f; border-radius: var(--cds-radius); padding: var(--cds-pad-lg); margin-bottom: var(--cds-gap-lg); background: var(--color-bg); }
+.itd .itd-detail-head { display: flex; justify-content: space-between; align-items: flex-start; gap: var(--cds-gap-md); }
+.itd .itd-detail-title { font-size: var(--cds-font-size-heading); font-weight: var(--cds-font-weight-medium); margin: 0; }
+.itd .itd-detail-groups { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: var(--cds-gap-lg); margin-top: var(--cds-gap-md); }
+.itd .itd-detail h3 { font-size: var(--cds-font-size-caption); text-transform: uppercase; letter-spacing: .06em; color: var(--color-fg-muted); margin: 0 0 var(--cds-gap-xs); font-weight: var(--cds-font-weight-medium); }
+.itd .itd-detail dl { display: grid; grid-template-columns: minmax(90px, 40%) 1fr; gap: 4px var(--cds-gap-sm); margin: 0; font-size: var(--cds-font-size-caption); }
+.itd .itd-detail dt { color: var(--color-fg-muted); }
+.itd .itd-detail dd { margin: 0; overflow-wrap: anywhere; }
+.itd .itd-req { color: var(--color-bad); font-weight: var(--cds-font-weight-medium); }
+.itd .itd-gapcount { color: var(--color-bad); font-weight: var(--cds-font-weight-medium); }
+.itd details.itd-guide { margin-top: var(--cds-gap-md); font-size: var(--cds-font-size-caption); }
+.itd details.itd-guide summary { cursor: pointer; font-weight: var(--cds-font-weight-medium); }
+.itd details.itd-guide table td:first-child { white-space: nowrap; font-weight: var(--cds-font-weight-medium); }
+</style>
+
+<div class="itd">
+  <div class="itd-brand" id="brand">
+    <img src="praxis-logo.png" alt="Praxis Business School">
+    <div class="itd-brand-text">
+      <h1>IT Assets Dashboard</h1>
+      <p class="itd-brand-sub">IT Department · Asset register from the ITPortal SharePoint site</p>
+      <div class="itd-brand-rule"></div>
+    </div>
+  </div>
+  <header id="top">
+    <p class="itd-lede"><b data-draw="leadTotal" data-source="kpis" data-field="total" data-row="0" class="dash-skeleton"></b> assets on record across <b data-draw="leadTypes" data-source="kpis" data-field="types" data-row="0" class="dash-skeleton"></b> asset types. The largest group is <b data-draw="leadTop" class="dash-skeleton"></b> (<b data-draw="leadTopCount" data-source="byType" data-field="count" data-row="0" class="dash-skeleton"></b>), and <b data-draw="leadExpired" data-source="kpis" data-field="expired" data-row="0" class="dash-skeleton"></b> recorded warranties have already expired.</p>
+  </header>
+
+  <section id="kpis" class="itd-kpis" aria-label="Key figures">
+    <div class="itd-card" id="kpi-total">
+      <div class="itd-kpi-label">Total assets</div>
+      <div class="itd-kpi-value dash-skeleton" data-draw="kTotal" data-source="kpis" data-field="total" data-row="0"></div>
+      <div class="itd-kpi-note">All items in the register</div>
+    </div>
+    <div class="itd-card" id="kpi-computers">
+      <div class="itd-kpi-label">Computers</div>
+      <div class="itd-kpi-value dash-skeleton" data-draw="kComputers" data-source="kpis" data-field="computers" data-row="0"></div>
+      <div class="itd-kpi-note">Laptops, desktops and tablets</div>
+    </div>
+    <div class="itd-card" id="kpi-value">
+      <div class="itd-kpi-label">Recorded purchase value</div>
+      <div class="itd-kpi-value dash-skeleton" data-draw="kValue" data-source="kpis" data-field="value" data-row="0"></div>
+      <div class="itd-kpi-note">Only <span data-draw="kPriced" data-source="kpis" data-field="priced" data-row="0">—</span> items have a price entered</div>
+    </div>
+    <div class="itd-card" id="kpi-expired">
+      <div class="itd-kpi-label">Warranties expired</div>
+      <div class="itd-kpi-value itd-bad dash-skeleton" data-draw="kExpired" data-source="kpis" data-field="expired" data-row="0"></div>
+      <div class="itd-kpi-note">Out of <span data-draw="kWithW" data-source="kpis" data-field="withWarranty" data-row="0">—</span> with an expiry date</div>
+    </div>
+    <div class="itd-card" id="kpi-expiring">
+      <div class="itd-kpi-label">Expiring in next 180 days</div>
+      <div class="itd-kpi-value itd-warn dash-skeleton" data-draw="kExpiring" data-source="kpis" data-field="expiring" data-row="0"></div>
+      <div class="itd-kpi-note">Warranties to renew or replace</div>
+    </div>
+  </section>
+
+  <section id="by-type">
+    <div class="itd-grid2">
+      <div class="itd-card" id="card-category">
+        <h2>Assets by category</h2>
+        <p class="itd-sub">Asset types grouped into broader categories. Click a bar to list those assets.</p>
+        <div class="itd-chart" data-draw="chartCategory" data-source="byCategory"></div>
+      </div>
+      <div class="itd-card" id="card-type">
+        <h2>Assets by type</h2>
+        <p class="itd-sub">Every asset type in the register. Click a bar to list those assets.</p>
+        <div class="itd-chart" data-draw="chartType" data-source="byType"></div>
+      </div>
+    </div>
+  </section>
+
+  <section id="licenses">
+    <div class="itd-callout" id="licNote">
+      <strong>No software, licenses or subscriptions are recorded yet.</strong> The register currently holds hardware only. Add rows with an asset type of Software, License or Subscription, plus a renewal date in the warranty expiry column, and they will appear here and in the renewal tracker below.
+    </div>
+  </section>
+
+  <section id="where">
+    <div class="itd-grid2">
+      <div class="itd-card" id="card-location">
+        <h2>Assets by room / area</h2>
+        <p class="itd-sub">Where each asset is kept. Click a bar to list those assets.</p>
+        <div class="itd-chart" data-draw="chartLocation" data-source="byLocation"></div>
+      </div>
+      <div class="itd-card" id="card-dept">
+        <h2>Assets by department</h2>
+        <p class="itd-sub">Room equipment usually has no department. Click a bar to list those assets.</p>
+        <div class="itd-chart" data-draw="chartDept" data-source="byDept"></div>
+      </div>
+      <div class="itd-card" id="card-os">
+        <h2>Computers by operating system</h2>
+        <p class="itd-sub">Windows 10 machines need upgrading: Microsoft support ended October 2025</p>
+        <div class="itd-chart" data-draw="chartOS" data-source="byOS"></div>
+      </div>
+    </div>
+  </section>
+
+  <section id="warranty-section" class="itd-card">
+    <h2>Warranty and renewal tracker</h2>
+    <p class="itd-sub">Assets with an expiry date, soonest first. Days left are counted from today. Click a row to see the asset.</p>
+    <div class="itd-tablewrap">
+      <table class="itd-click" data-source="warranty" data-row-key="row" aria-label="Warranty tracker">
+        <thead><tr>
+          <th data-field="assetType">Asset</th>
+          <th data-field="model">Make and model</th>
+          <th data-field="assignedTo">Assigned to</th>
+          <th data-field="warrantyExpiry">Expiry date</th>
+          <th data-field="daysLeft" class="itd-num">Days left</th>
+          <th data-field="state">Status</th>
+        </tr></thead>
+        <tbody data-draw="warrantyRows"></tbody>
+      </table>
+    </div>
+    <p class="itd-note">Only assets with a warranty expiry date appear here. Fill in that column in SharePoint to track the rest.</p>
+  </section>
+
+  <section id="quality-section" class="itd-card">
+    <h2>Record completeness</h2>
+    <p class="itd-sub"><b data-draw="gapAssets" data-source="gapAssets">—</b> assets are missing at least one required detail. What counts as required depends on the kind of asset (see the guide below).</p>
+    <div class="itd-tablewrap">
+      <table data-source="quality" data-row-key="field" aria-label="Record completeness">
+        <thead><tr>
+          <th data-field="field">Required detail</th>
+          <th data-field="needed" class="itd-num">Assets that need it</th>
+          <th data-field="missing" class="itd-num">Missing</th>
+          <th data-field="complete" class="itd-num">Complete (%)</th>
+          <th>Completeness</th>
+        </tr></thead>
+        <tbody data-draw="qualityRows"></tbody>
+      </table>
+    </div>
+    <p class="itd-check" style="margin-top:var(--cds-gap-md)"><button class="itd-btn" id="showGaps" type="button">List the assets missing details</button></p>
+    <details class="itd-guide" id="fill-guide">
+      <summary>Which details to fill in for each kind of asset</summary>
+      <div class="itd-tablewrap">
+        <table>
+          <thead><tr><th>Asset kind</th><th>Required details (besides Location and Status, needed for everything)</th></tr></thead>
+          <tbody>
+            <tr><td>Computers (Laptop, Desktop/CPU, Tablet)</td><td>Asset ID / tag, Serial number, Manufacturer, Model, Assigned to (Full Name), Department, Purchase date, Purchase price, Vendor, Invoice number, Warranty expiry, Processor, RAM, Storage, Operating system</td></tr>
+            <tr><td>Printers</td><td>Asset ID / tag, Serial number, Manufacturer, Model, Purchase date, Purchase price, Vendor, Warranty expiry</td></tr>
+            <tr><td>Display &amp; AV (Monitor, Projector, Screen, TV, Speakers, Webcam, Mic)</td><td>Asset ID / tag, Serial number, Manufacturer, Model, Purchase date, Warranty expiry</td></tr>
+            <tr><td>Network (Switch, Access Point, Router)</td><td>Asset ID / tag, Serial number, Manufacturer, Model, Purchase date</td></tr>
+            <tr><td>Peripherals (Keyboard, Mouse, Pen tablet)</td><td>Only Location and Status</td></tr>
+            <tr><td>Software, License, Subscription</td><td>Manufacturer (the publisher, e.g. Microsoft), Assigned to, Purchase date, Purchase price, Vendor, Invoice number, Warranty expiry (use it for the renewal date)</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="itd-note">Tips for the SharePoint list: give every item a unique Asset ID (for example PRA-LT-001 for laptops, PRA-MN-001 for monitors) and write it on a sticker on the device. Use the same spelling for locations every time, and make Asset type, Location, Department and Status Choice columns so they can't be mistyped. For software, enter the number of seats in Remarks until a Seats column is added.</p>
+    </details>
+  </section>
+
+  <section id="register" class="itd-card">
+    <h2>Asset register</h2>
+    <p class="itd-sub">Search by name, model, serial number or location, or narrow to one category. Click any row to see all of that asset's details.</p>
+    <div class="itd-detail" id="asset-detail" hidden data-source="assets gaps">
+      <div class="itd-detail-head">
+        <div>
+          <p class="itd-detail-title" data-draw="dTitle">—</p>
+          <p class="itd-note" style="margin-top:2px" data-draw="dSub">—</p>
+        </div>
+        <button class="itd-btn" id="detailClose" type="button">Close</button>
+      </div>
+      <p class="itd-note" data-draw="dGaps">—</p>
+      <div class="itd-detail-groups">
+        <div>
+          <h3>Assignment</h3>
+          <dl>
+            <dt>Assigned to</dt><dd data-draw="dv" data-k="assignedTo">—</dd>
+            <dt>Employee ID</dt><dd data-draw="dv" data-k="employeeId">—</dd>
+            <dt>Department</dt><dd data-draw="dv" data-k="department">—</dd>
+            <dt>Room / area</dt><dd data-draw="dv" data-k="room">—</dd>
+            <dt>Location</dt><dd data-draw="dv" data-k="location">—</dd>
+            <dt>Status</dt><dd data-draw="dv" data-k="status">—</dd>
+          </dl>
+        </div>
+        <div>
+          <h3>Device</h3>
+          <dl>
+            <dt>Asset type</dt><dd data-draw="dv" data-k="assetType">—</dd>
+            <dt>Asset ID / tag</dt><dd data-draw="dv" data-k="assetId">—</dd>
+            <dt>Manufacturer</dt><dd data-draw="dv" data-k="manufacturer">—</dd>
+            <dt>Model</dt><dd data-draw="dv" data-k="model">—</dd>
+            <dt>Serial number</dt><dd data-draw="dv" data-k="serial">—</dd>
+            <dt>Processor</dt><dd data-draw="dv" data-k="processor">—</dd>
+            <dt>RAM</dt><dd data-draw="dv" data-k="ram">—</dd>
+            <dt>Storage</dt><dd data-draw="dv" data-k="storage">—</dd>
+            <dt>Operating system</dt><dd data-draw="dv" data-k="os">—</dd>
+          </dl>
+        </div>
+        <div>
+          <h3>Purchase</h3>
+          <dl>
+            <dt>Purchase date</dt><dd data-draw="dv" data-k="purchaseDate">—</dd>
+            <dt>Purchase price</dt><dd data-draw="dv" data-k="purchasePrice">—</dd>
+            <dt>Vendor</dt><dd data-draw="dv" data-k="vendor">—</dd>
+            <dt>Invoice number</dt><dd data-draw="dv" data-k="invoiceNo">—</dd>
+          </dl>
+        </div>
+        <div>
+          <h3>Warranty and AMC</h3>
+          <dl>
+            <dt>Warranty start</dt><dd data-draw="dv" data-k="warrantyStart">—</dd>
+            <dt>Warranty expiry</dt><dd data-draw="dv" data-k="warrantyExpiry">—</dd>
+            <dt>Under AMC</dt><dd data-draw="dv" data-k="underAMC">—</dd>
+            <dt>AMC start</dt><dd data-draw="dv" data-k="amcStart">—</dd>
+            <dt>AMC expiry</dt><dd data-draw="dv" data-k="amcExpiry">—</dd>
+          </dl>
+        </div>
+      </div>
+      <h3 style="margin-top:var(--cds-gap-md)">Remarks</h3>
+      <p class="itd-note" style="margin:0" data-draw="dv" data-k="remarks">—</p>
+    </div>
+    <div class="itd-controls">
+      <input class="itd-search" id="assetSearch" type="search" placeholder="Search assets" aria-label="Search assets">
+      <select class="dash-select" id="assetCat" aria-label="Category">
+        <option value="">All categories</option>
+        <option>Computers</option>
+        <option>Display &amp; AV</option>
+        <option>Peripherals</option>
+        <option>Network</option>
+        <option>Printers</option>
+        <option>Software &amp; licenses</option>
+        <option>Other</option>
+      </select>
+      <label class="itd-check"><input type="checkbox" id="assetGaps"> Only assets missing required details</label>
+    </div>
+    <p class="itd-chip" id="regChip" hidden>Showing only <b data-draw="chipText">—</b> <button class="itd-btn" id="chipClear" type="button">Clear</button></p>
+    <p class="itd-note" style="margin:0 0 var(--cds-gap-sm)">Showing <span data-draw="regCount">—</span> assets</p>
+    <div class="itd-tablewrap">
+      <table class="itd-click" data-source="assets" data-row-key="row" aria-label="Asset register">
+        <thead><tr>
+          <th data-field="assetType">Type</th>
+          <th data-field="manufacturer">Make</th>
+          <th data-field="model">Model</th>
+          <th data-field="serial">Serial no.</th>
+          <th data-field="assignedTo">Assigned to</th>
+          <th data-field="department">Department</th>
+          <th data-field="room">Room / area</th>
+          <th data-field="status">Status</th>
+          <th data-field="os">OS</th>
+          <th data-field="purchaseDate">Purchased</th>
+          <th class="itd-num">Missing details</th>
+        </tr></thead>
+        <tbody data-draw="registerRows"></tbody>
+      </table>
+    </div>
+  </section>
+</div>
+
+<script>
+dash.loader('assets', {
+  description: 'Reads the "query" sheet of the asset workbook, skips rows with no asset type, and tidies spellings (Kyebord → Keyboard, WIINDOWS → Windows, CAMPUS → Campus, Adminstrative → Administrative), dates and rupee amounts.',
+  fn: ({answer, items}) => {
+  const pick = (a) => typeof a === 'string' ? a : (a && (a.text || a.content || a.result)) || '';
+  let text = pick(answer);
+  if (!/Asset type/.test(text) && Array.isArray(items)) text = items.map(pick).join('\n');
+  if (!/Asset type/.test(text)) throw new Error(String(text).slice(0, 300) || 'The asset workbook returned no readable sheet.');
+  const lines = text.split(/\r?\n/);
+  const h = lines.findIndex((l) => l.includes('\tAsset type\t'));
+  const head = lines[h].split('\t').map((s) => s.trim());
+  const ix = (n) => head.indexOf(n);
+  const clean = (v) => (v == null ? '' : String(v).replace(/\s+/g, ' ').trim());
+  const title = (s) => s.toLowerCase().replace(/\b\w/g, (c) => c.toUpperCase());
+  const typeMap = {kyebord: 'Keyboard', kyeboard: 'Keyboard', keyboard: 'Keyboard', ap: 'Access Point', cpu: 'Desktop (CPU)', desktop: 'Desktop (CPU)', 'smart tv': 'Smart TV', tv: 'TV', 'sound box': 'Speaker', speaker: 'Speaker', 'ring light with mobile holder': 'Ring Light', 'ring light with phone holder': 'Ring Light', headphone: 'Headphones', pen_tab: 'Pen Tablet', microphone: 'Mic', amplifier: 'Amplifier', 'nvr 20': 'NVR (CCTV)', nvr: 'NVR (CCTV)'};
+  const catOf = (t) => /laptop|desktop|tablet$|^tablet/i.test(t) && !/pen tablet/i.test(t) ? 'Computers'
+    : /switch|access point|router|firewall|nvr/i.test(t) ? 'Network'
+    : /monitor|projector|screen|tv|speaker|sound|mic|web cam|camera|headphone|ring light|amplifier|mixer|receiver/i.test(t) ? 'Display & AV'
+    : /keyboard|mouse|pen tablet/i.test(t) ? 'Peripherals'
+    : /printer|scanner/i.test(t) ? 'Printers'
+    : /software|licen[cs]e|subscription/i.test(t) ? 'Software & licenses' : 'Other';
+  const deptMap = {liberian: 'Library'};
+  const makeMap = {hp: 'HP', dell: 'Dell', lenovo: 'Lenovo', lg: 'LG', aoc: 'AOC', dcp: 'Brother (DCP)', benq: 'BenQ', logi: 'Logitech', sharp: 'Sharp', asus: 'ASUS', acer: 'Acer'};
+  const locMap = {'adminstrative office': 'Administrative Office', 'admin office': 'Administrative Office', classroom4: 'Class Room 4', classroom5: 'Class Room 5'};
+  const na = (v) => (/^(na|n\/a|-)$/i.test(v) ? '' : v);
+  const place = (v) => { if (!v) return ''; const x = v.replace(/_/g, ' ').replace(/\s+/g, ' ').trim(); const y = x === x.toUpperCase() ? title(x) : x; return locMap[y.toLowerCase()] || y; };
+  const date = (s) => { const m = clean(s).match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/); return m ? `${m[3]}-${m[1].padStart(2, '0')}-${m[2].padStart(2, '0')}` : null; };
+  const money = (s) => { const n = parseFloat(clean(s).replace(/[^\d.]/g, '')); return Number.isFinite(n) && n > 0 ? n : null; };
+  const rows = [];
+  for (let i = h + 1; i < lines.length; i++) {
+    const l = lines[i];
+    if (!l.trim() || l.startsWith('## ')) break;
+    const c = l.split('\t');
+    const g = (n) => clean(c[ix(n)]);
+    const rawType = g('Asset type');
+    if (!rawType) continue; // blank list rows with no asset recorded
+    const t = rawType.toLowerCase();
+    const make = g('Manufacturer');
+    const loc = g('Asset Location');
+    const os = g('Operating System');
+    const st = g('Status');
+    const assetType = typeMap[t] || title(rawType);
+    const dep = g('Department');
+    rows.push({
+      row: i - h,
+      assetType,
+      category: catOf(assetType),
+      assignedTo: g('Full Name') || '—',
+      department: dep ? (deptMap[dep.toLowerCase()] || dep) : 'Not recorded',
+      status: st ? title(st) : 'Not recorded',
+      manufacturer: make ? (makeMap[make.toLowerCase()] || title(make)) : 'Not recorded',
+      model: na(g('Model No')),
+      serial: na(g('Serial number')),
+      assetId: g('Asset ID'),
+      employeeId: g('Employee ID'),
+      invoiceNo: g('Invoice No'),
+      warrantyStart: date(g('Warranty Start Date')),
+      amcStart: date(g('Start Date of AMC')),
+      amcExpiry: date(g('AMC Expiry Date')),
+      purchaseDate: date(g('Purchase date')),
+      purchasePrice: money(g('Purchase price')),
+      vendor: g('Vendor Name') ? title(g('Vendor Name')) : '',
+      warrantyExpiry: date(g('Warranty Expiry Date')),
+      underAMC: g('Under AMC') === 'TRUE' ? 'Yes' : g('Under AMC') === 'FALSE' ? 'No' : '',
+      location: loc ? (locMap[loc.toLowerCase()] || title(loc)) : 'Not recorded',
+      room: place(g('Name')) || place(loc) || 'Not recorded',
+      processor: g('Processor'),
+      ram: g('RAM'),
+      storage: g('Storage'),
+      os: os ? os.replace(/WIINDOWS/i, 'Windows').replace(/^WINDOWS/i, 'Windows') : '',
+      remarks: g('Remarks'),
+    });
+  }
+  return {columns: ['row', 'assetType', 'category', 'assignedTo', 'department', 'status', 'manufacturer', 'model', 'serial', 'assetId', 'employeeId', 'invoiceNo', 'purchaseDate', 'purchasePrice', 'vendor', 'warrantyStart', 'warrantyExpiry', 'underAMC', 'amcStart', 'amcExpiry', 'location', 'room', 'processor', 'ram', 'storage', 'os', 'remarks'], rows};
+},
+});
+</script>
+
+<script>
+dash.calc('kpis', {
+  inputs: ['assets'],
+  title: 'Headline counts',
+  description: 'Totals across the asset register; warranty status is measured against today.',
+  fn: (assets) => {
+    const today = new Date().toISOString().slice(0, 10);
+    const in180 = new Date(Date.now() + 180 * 864e5).toISOString().slice(0, 10);
+    const priced = assets.filter((a) => a.purchasePrice != null);
+    return [{
+      total: assets.length,
+      types: new Set(assets.map((a) => a.assetType)).size,
+      computers: assets.filter((a) => a.category === 'Computers').length,
+      laptops: assets.filter((a) => a.assetType === 'Laptop').length,
+      value: priced.reduce((s, a) => s + a.purchasePrice, 0),
+      priced: priced.length,
+      withWarranty: assets.filter((a) => a.warrantyExpiry).length,
+      expired: assets.filter((a) => a.warrantyExpiry && a.warrantyExpiry < today).length,
+      expiring: assets.filter((a) => a.warrantyExpiry && a.warrantyExpiry >= today && a.warrantyExpiry <= in180).length,
+      licenses: assets.filter((a) => a.category === 'Software & licenses').length,
+    }];
+  },
+});
+
+
+dash.calc('byType', {inputs: ['assets'], title: 'Assets by type', description: 'Number of assets of each type.',
+  fn: (assets) => {
+    const m = new Map();
+    assets.forEach((a) => { const r = m.get(a.assetType) || {assetType: a.assetType, category: a.category, count: 0}; r.count++; m.set(a.assetType, r); });
+    return [...m.values()].sort((a, b) => b.count - a.count || a.assetType.localeCompare(b.assetType));
+  }});
+dash.calc('byCategory', {inputs: ['assets'], title: 'Assets by category', description: 'Asset types grouped into categories.',
+  fn: (assets) => {
+    const m = new Map();
+    assets.forEach((a) => m.set(a.category, (m.get(a.category) || 0) + 1));
+    return [...m].map(([category, count]) => ({category, count})).sort((a, b) => b.count - a.count);
+  }});
+dash.calc('byLocation', {inputs: ['assets'], title: 'Assets by room / area', description: 'Number of assets in each room or area (the Name column, or Asset Location when Name is empty).',
+  fn: (assets) => {
+    const m = new Map();
+    assets.forEach((a) => m.set(a.room, (m.get(a.room) || 0) + 1));
+    return [...m].map(([room, count]) => ({room, count})).sort((a, b) => b.count - a.count || a.room.localeCompare(b.room));
+  }});
+dash.calc('byDept', {inputs: ['assets'], title: 'Assets by department', description: 'Number of assets assigned to each department.',
+  fn: (assets) => {
+    const m = new Map();
+    assets.forEach((a) => m.set(a.department, (m.get(a.department) || 0) + 1));
+    return [...m].map(([department, count]) => ({department, count})).sort((a, b) => b.count - a.count);
+  }});
+dash.calc('byOS', {inputs: ['assets'], title: 'Computers by operating system', description: 'Laptops, desktops and tablets by operating system.',
+  fn: (assets) => {
+    const m = new Map();
+    assets.filter((a) => a.category === 'Computers').forEach((a) => m.set(a.os || 'Not recorded', (m.get(a.os || 'Not recorded') || 0) + 1));
+    return [...m].map(([os, count]) => ({os, count})).sort((a, b) => b.count - a.count);
+  }});
+dash.calc('warranty', {inputs: ['assets'], title: 'Warranty tracker', description: 'Assets with a warranty expiry date, soonest first; days left counted from today.',
+  fn: (assets) => {
+    const now = new Date(new Date().toISOString().slice(0, 10) + 'T00:00:00Z');
+    return assets.filter((a) => a.warrantyExpiry).map((a) => {
+      const daysLeft = Math.round((new Date(a.warrantyExpiry + 'T00:00:00Z') - now) / 864e5);
+      return {row: a.row, assetType: a.assetType, model: [a.manufacturer, a.model].filter((x) => x && x !== 'Not recorded').join(' '),
+        assignedTo: a.assignedTo, warrantyExpiry: a.warrantyExpiry, daysLeft,
+        state: daysLeft < 0 ? 'Expired' : daysLeft <= 180 ? 'Expiring soon' : 'Active'};
+    }).sort((a, b) => a.daysLeft - b.daysLeft);
+  }});
+dash.calc('gaps', {inputs: ['assets'], title: 'Required details per asset',
+  description: 'One row per asset and required detail, saying whether it is filled. What is required depends on the asset category.',
+  fn: (assets) => {
+    const label = {location: 'Location', status: 'Status', assetId: 'Asset ID / tag', serial: 'Serial number', manufacturer: 'Manufacturer',
+      model: 'Model', assignedTo: 'Assigned to', department: 'Department', purchaseDate: 'Purchase date', purchasePrice: 'Purchase price',
+      vendor: 'Vendor', invoiceNo: 'Invoice number', warrantyExpiry: 'Warranty / renewal expiry', processor: 'Processor', ram: 'RAM',
+      storage: 'Storage', os: 'Operating system'};
+    const base = ['location', 'status'];
+    const req = {
+      'Computers': ['assetId', 'serial', 'manufacturer', 'model', 'assignedTo', 'department', 'purchaseDate', 'purchasePrice', 'vendor', 'invoiceNo', 'warrantyExpiry', 'processor', 'ram', 'storage', 'os'],
+      'Display & AV': ['assetId', 'serial', 'manufacturer', 'model', 'purchaseDate', 'warrantyExpiry'],
+      'Printers': ['assetId', 'serial', 'manufacturer', 'model', 'purchaseDate', 'purchasePrice', 'vendor', 'warrantyExpiry'],
+      'Network': ['assetId', 'serial', 'manufacturer', 'model', 'purchaseDate'],
+      'Peripherals': [],
+      'Software & licenses': ['manufacturer', 'assignedTo', 'purchaseDate', 'purchasePrice', 'vendor', 'invoiceNo', 'warrantyExpiry'],
+      'Other': ['assetId', 'manufacturer', 'purchaseDate'],
+    };
+    const empty = (v) => v == null || v === '' || v === 'Not recorded' || v === '\u2014';
+    const out = [];
+    assets.forEach((a) => [...base, ...(req[a.category] || req.Other)].forEach((k) =>
+      out.push({row: a.row, key: k, field: label[k], filled: !empty(a[k])})));
+    return out;
+  }});
+dash.calc('quality', {inputs: ['gaps'], title: 'Record completeness', description: 'For each required detail: how many assets need it, and how many are missing it.',
+  fn: (gaps) => {
+    const m = new Map();
+    gaps.forEach((g) => { const r = m.get(g.field) || {field: g.field, needed: 0, missing: 0}; r.needed++; if (!g.filled) r.missing++; m.set(g.field, r); });
+    return [...m.values()].map((r) => ({...r, complete: Math.round(100 * (r.needed - r.missing) / r.needed)}))
+      .sort((a, b) => b.missing - a.missing || a.field.localeCompare(b.field));
+  }});
+dash.calc('gapAssets', {inputs: ['gaps'], title: 'Assets missing required details', description: 'Number of assets with at least one required detail empty.',
+  fn: (gaps) => new Set(gaps.filter((g) => !g.filled).map((g) => g.row)).size});
+</script>
+
+<script>
+(() => {
+  const inr = new Intl.NumberFormat('en-IN', {style: 'currency', currency: 'INR', maximumFractionDigits: 0});
+  const fmtN = d3.format(',');
+  const fmtDate = (s) => (s ? d3.utcFormat('%d %b %Y')(new Date(s + 'T00:00:00Z')) : '');
+  const state = {sel: null, pick: null}; // selected asset row; chart filter {key, value}
+  const scrollTo = (sel) => document.querySelectorAll(sel).forEach((n) => n.scrollIntoView({behavior: 'smooth', block: 'start'}));
+  function openAsset(row) {
+    state.sel = row;
+    document.querySelectorAll('#asset-detail').forEach((n) => { n.hidden = false; });
+    ['dTitle', 'dSub', 'dGaps', 'dv', 'registerRows'].forEach((n) => dash.draw(n));
+    scrollTo('#asset-detail');
+  }
+  function setPick(pick) {
+    state.pick = pick;
+    if (pick && pick.key === 'category') { document.querySelectorAll('#assetCat').forEach((n) => { n.value = pick.value; }); state.pick = null; }
+    document.querySelectorAll('#regChip').forEach((n) => { n.hidden = !state.pick; });
+    ['chipText', 'registerRows', 'regCount'].forEach((n) => dash.draw(n));
+    if (pick) scrollTo('#register');
+  }
+  window.itdFmt = {inr, fmtN, fmtDate};
+
+  // settle a skeleton element: returns rows or null
+  function get(el, id) {
+    const d = dash.data(id);
+    if (d.status === 'ok') { el.classList.remove('dash-skeleton'); return d.data; }
+    if (d.status !== 'loading') el.classList.remove('dash-skeleton');
+    el.textContent = '—';
+    return null;
+  }
+  const kpi = (name, field, fmt) => dash.draw(name, (el) => {
+    const rows = get(el, 'kpis');
+    if (rows && rows[0]) el.textContent = (fmt || fmtN)(rows[0][field]);
+  });
+  kpi('leadTotal', 'total'); kpi('leadTypes', 'types'); kpi('leadExpired', 'expired');
+  kpi('kTotal', 'total'); kpi('kComputers', 'computers'); kpi('kValue', 'value', (v) => inr.format(v));
+  kpi('kPriced', 'priced'); kpi('kExpired', 'expired'); kpi('kWithW', 'withWarranty'); kpi('kExpiring', 'expiring');
+  dash.draw('leadTop', (el) => { const r = get(el, 'byType'); if (r && r[0]) el.textContent = r[0].assetType.toLowerCase() + (/[s)]$/.test(r[0].assetType) ? '' : 's'); });
+  dash.draw('leadTopCount', (el) => { const r = get(el, 'byType'); if (r && r[0]) el.textContent = fmtN(r[0].count); });
+
+  // show the license note only when no license rows exist
+  dash.onData(() => {
+    const k = dash.data('kpis');
+    document.querySelectorAll('#licNote').forEach((n) => { n.hidden = !(k.status === 'ok' && k.data[0] && k.data[0].licenses === 0); });
+  });
+
+  // horizontal bar chart with tooltip
+  function hbar(el, id, key, label, pickKey) {
+    const d = dash.data(id);
+    if (d.status !== 'ok') {
+      if (d.status === 'error') { el.replaceChildren(); const p = document.createElement('p'); p.className = 'itd-note'; p.textContent = 'This chart could not load.'; el.append(p); }
+      else el.replaceChildren();
+      return;
+    }
+    const rows = d.data;
+    el.replaceChildren();
+    const W = Math.max(200, el.clientWidth || 300);
+    const bh = 20, gap = 6, H = Math.max(1, rows.length) * (bh + gap);
+    const total = d3.sum(rows, (r) => r.count) || 1;
+    const svg = d3.select(el).append('svg').attr('width', W).attr('height', H).attr('role', 'img')
+      .attr('aria-label', label + ': ' + rows.map((r) => `${r[key]} ${r.count}`).join(', '));
+    const probe = svg.append('text').attr('class', 'itd-tick');
+    const maxLabel = d3.max(rows, (r) => { probe.text(r[key]); return probe.node().getComputedTextLength(); }) || 0;
+    probe.text(fmtN(d3.max(rows, (r) => r.count) || 0));
+    const valW = probe.node().getComputedTextLength() + 10;
+    probe.remove();
+    const lw = Math.min(maxLabel + 10, W * 0.45);
+    const x = d3.scaleLinear().domain([0, d3.max(rows, (r) => r.count) || 1]).range([0, Math.max(10, W - lw - valW)]);
+    const g = svg.selectAll('g').data(rows).join('g').attr('transform', (r, i) => `translate(0,${i * (bh + gap)})`);
+    g.append('text').attr('class', 'itd-tick').attr('x', lw - 8).attr('y', bh / 2).attr('dy', '0.35em').attr('text-anchor', 'end')
+      .text((r) => r[key]).each(function () {
+        const t = d3.select(this); let s = t.text();
+        while (this.getComputedTextLength() > lw - 10 && s.length > 3) { s = s.slice(0, -1); t.text(s + '…'); }
+      });
+    g.append('rect').attr('x', lw).attr('height', bh).attr('rx', 3).attr('width', (r) => Math.max(2, x(r.count)))
+      .style('fill', (r) => (r[key] === 'Not recorded' || r[key] === 'Windows 10' ? (r[key] === 'Windows 10' ? 'var(--cds-chart-status-critical)' : 'var(--cds-chart-muted)') : dash.colors[0]));
+    g.append('text').attr('class', 'itd-val').attr('x', (r) => lw + Math.max(2, x(r.count)) + 6).attr('y', bh / 2).attr('dy', '0.35em').text((r) => fmtN(r.count));
+    g.append('rect').attr('x', 0).attr('width', W).attr('height', bh + gap).attr('y', -gap / 2).style('fill', 'transparent');
+    const tip = document.createElement('div'); tip.className = 'itd-tip'; tip.hidden = true; el.append(tip);
+    if (pickKey) g.attr('class', 'itd-hit').on('click', (ev, r) => setPick({key: pickKey, value: r[key], label: `${label.replace('Assets by ', '')}: ${r[key]}`}));
+    g.on('pointerenter pointermove', function (ev, r) {
+      tip.replaceChildren();
+      const b = document.createElement('b'); b.textContent = r[key];
+      const s = document.createElement('span'); s.textContent = ` · ${fmtN(r.count)} (${Math.round((100 * r.count) / total)}%)`;
+      tip.append(b, s); tip.hidden = false;
+      const [mx, my] = d3.pointer(ev, el);
+      const tw = tip.offsetWidth;
+      tip.style.left = Math.min(Math.max(0, mx + 12), el.clientWidth - tw) + 'px';
+      tip.style.top = (my + 14) + 'px';
+    }).on('pointerleave', () => { tip.hidden = true; });
+  }
+  dash.draw('chartCategory', (el) => hbar(el, 'byCategory', 'category', 'Assets by category', 'category'));
+  dash.draw('chartType', (el) => hbar(el, 'byType', 'assetType', 'Assets by type', 'assetType'));
+  dash.draw('chartLocation', (el) => hbar(el, 'byLocation', 'room', 'Assets by room / area', 'room'));
+  dash.draw('chartDept', (el) => hbar(el, 'byDept', 'department', 'Assets by department', 'department'));
+  dash.draw('chartOS', (el) => hbar(el, 'byOS', 'os', 'Computers by operating system', 'os'));
+
+  const td = (text, cls) => { const c = document.createElement('td'); c.textContent = text == null ? '' : String(text); if (cls) c.className = cls; return c; };
+  const clickable = (tr, row) => {
+    tr.tabIndex = 0;
+    if (row === state.sel) tr.className = 'itd-sel';
+    tr.addEventListener('click', () => openAsset(row));
+    tr.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openAsset(row); } });
+  };
+  const msgRow = (tb, cols, text) => { const tr = document.createElement('tr'); const c = td(text, 'itd-muted'); c.colSpan = cols; tr.append(c); tb.append(tr); };
+
+  dash.draw('warrantyRows', (tb) => {
+    tb.replaceChildren();
+    const d = dash.data('warranty');
+    if (d.status === 'error') return msgRow(tb, 6, 'The warranty tracker could not load.');
+    if (d.status !== 'ok') return msgRow(tb, 6, 'Loading…');
+    if (!d.data.length) return msgRow(tb, 6, 'No assets have a warranty expiry date yet.');
+    d.data.forEach((r) => {
+      const tr = document.createElement('tr'); tr.dataset.key = String(r.row);
+      const st = td(''); const pill = document.createElement('span');
+      pill.className = 'itd-pill ' + (r.state === 'Expired' ? 'itd-bad' : r.state === 'Expiring soon' ? 'itd-warn' : 'itd-ok');
+      pill.textContent = r.state; st.append(pill);
+      tr.append(td(r.assetType), td(r.model), td(r.assignedTo), td(fmtDate(r.warrantyExpiry)), td(fmtN(r.daysLeft), 'itd-num'), st);
+      clickable(tr, r.row);
+      tb.append(tr);
+    });
+  });
+
+  dash.draw('qualityRows', (tb) => {
+    tb.replaceChildren();
+    const d = dash.data('quality');
+    if (d.status === 'error') return msgRow(tb, 5, 'Record completeness could not load.');
+    if (d.status !== 'ok') return msgRow(tb, 5, 'Loading…');
+    d.data.forEach((r) => {
+      const tr = document.createElement('tr'); tr.dataset.key = r.field;
+      const barC = td(''); const bar = document.createElement('div'); bar.className = 'itd-bar';
+      const fill = document.createElement('i'); fill.style.width = r.complete + '%';
+      fill.style.background = r.complete < 50 ? 'var(--color-bad)' : r.complete < 80 ? 'var(--color-warn)' : 'var(--color-ok)';
+      bar.append(fill); barC.append(bar);
+      tr.append(td(r.field), td(fmtN(r.needed), 'itd-num'), td(fmtN(r.missing), 'itd-num'), td(r.complete, 'itd-num'), barC);
+      tb.append(tr);
+    });
+  });
+
+  const missingBy = () => {
+    const g = dash.data('gaps'); const m = new Map();
+    if (g.status === 'ok') g.data.forEach((x) => { if (!m.has(x.row)) m.set(x.row, []); if (!x.filled) m.get(x.row).push(x.field); });
+    return m;
+  };
+  const filtered = () => {
+    const d = dash.data('assets');
+    if (d.status !== 'ok') return null;
+    const gEl = document.querySelector('#assetGaps'); const onlyGaps = gEl ? gEl.checked : false;
+    const mb = onlyGaps ? missingBy() : null;
+    const pk = state.pick;
+    const qEl = document.querySelector('#assetSearch'); const cEl = document.querySelector('#assetCat');
+    const q = (qEl ? qEl.value : '').trim().toLowerCase(); const cat = cEl ? cEl.value : '';
+    return d.data.filter((a) => (!cat || a.category === cat) && (!pk || (a[pk.key] || 'Not recorded') === pk.value) &&
+      (!mb || (mb.get(a.row) || []).length > 0) &&
+      (!q || [a.assetType, a.manufacturer, a.model, a.serial, a.assignedTo, a.department, a.location, a.room, a.assetId, a.remarks].join(' ').toLowerCase().includes(q)));
+  };
+  dash.draw('registerRows', (tb) => {
+    tb.replaceChildren();
+    const d = dash.data('assets');
+    if (d.status === 'error') return msgRow(tb, 11, 'The asset register could not load.');
+    const rows = filtered();
+    if (!rows) return msgRow(tb, 11, 'Loading…');
+    if (!rows.length) return msgRow(tb, 11, 'No assets match this search.');
+    const mb = missingBy();
+    rows.forEach((a) => {
+      const tr = document.createElement('tr'); tr.dataset.key = String(a.row);
+      tr.append(td(a.assetType), td(a.manufacturer === 'Not recorded' ? '' : a.manufacturer), td(a.model), td(a.serial), td(a.assignedTo),
+        td(a.department === 'Not recorded' ? '' : a.department), td(a.room), td(a.status), td(a.os), td(fmtDate(a.purchaseDate)));
+      const miss = (mb.get(a.row) || []).length;
+      const mc = td(miss ? String(miss) : '✓', miss ? 'itd-num itd-gapcount' : 'itd-num itd-ok');
+      if (miss) mc.title = (mb.get(a.row) || []).join(', ');
+      tr.append(mc);
+      clickable(tr, a.row);
+      tb.append(tr);
+    });
+  });
+  dash.draw('regCount', (el) => { const r = filtered(); el.textContent = r ? fmtN(r.length) : '—'; });
+
+  document.querySelectorAll('#assetSearch').forEach((n) => n.addEventListener('input', () => { dash.draw('registerRows'); dash.draw('regCount'); }));
+  document.querySelectorAll('#assetCat').forEach((n) => n.addEventListener('change', () => { dash.draw('registerRows'); dash.draw('regCount'); }));
+  document.querySelectorAll('#assetGaps').forEach((n) => n.addEventListener('change', () => { dash.draw('registerRows'); dash.draw('regCount'); }));
+  document.querySelectorAll('#chipClear').forEach((n) => n.addEventListener('click', () => setPick(null)));
+  document.querySelectorAll('#detailClose').forEach((n) => n.addEventListener('click', () => {
+    state.sel = null;
+    document.querySelectorAll('#asset-detail').forEach((x) => { x.hidden = true; });
+    dash.draw('registerRows');
+  }));
+  document.querySelectorAll('#showGaps').forEach((n) => n.addEventListener('click', () => {
+    document.querySelectorAll('#assetGaps').forEach((x) => { x.checked = true; });
+    dash.draw('registerRows'); dash.draw('regCount'); scrollTo('#register');
+  }));
+
+  dash.draw('chipText', (el) => { el.textContent = state.pick ? state.pick.label : '—'; });
+  dash.draw('gapAssets', (el) => { const d = dash.data('gapAssets'); el.textContent = d.status === 'ok' ? fmtN(d.data) : '—'; });
+
+  const selAsset = () => {
+    const d = dash.data('assets');
+    return d.status === 'ok' && state.sel != null ? d.data.find((a) => a.row === state.sel) : null;
+  };
+  const show = (a, k) => {
+    const v = a[k];
+    if (v == null || v === '' || v === 'Not recorded' || v === '—') return null;
+    if (k === 'purchasePrice') return inr.format(v);
+    if (/Date$|Start$|Expiry$/.test(k)) return fmtDate(v);
+    return String(v);
+  };
+  dash.draw('dTitle', (el) => {
+    const a = selAsset();
+    el.textContent = a ? [a.assetType, show(a, 'manufacturer'), show(a, 'model')].filter(Boolean).join(' · ') : '—';
+  });
+  dash.draw('dSub', (el) => {
+    const a = selAsset();
+    el.textContent = a ? [show(a, 'assignedTo') ? 'Assigned to ' + a.assignedTo : 'Not assigned to a person', a.room, `List row ${a.row}`].join(' · ') : '—';
+  });
+  dash.draw('dGaps', (el) => {
+    const a = selAsset();
+    const miss = a ? (missingBy().get(a.row) || []) : [];
+    el.className = 'itd-note ' + (a && miss.length ? 'itd-req' : 'itd-ok');
+    el.textContent = !a ? '—' : miss.length ? `${miss.length} required detail${miss.length > 1 ? 's' : ''} missing: ${miss.join(', ')}. Please fill ${miss.length > 1 ? 'these' : 'this'} in the SharePoint list.` : 'All required details are filled in.';
+  });
+  dash.draw('dv', (el) => {
+    const a = selAsset(); const k = el.dataset.k;
+    if (!a) { el.textContent = '—'; return; }
+    const g = dash.data('gaps');
+    const required = g.status === 'ok' && g.data.some((x) => x.row === a.row && x.key === k);
+    const v = show(a, k);
+    el.className = v ? '' : required ? 'itd-req' : 'itd-muted';
+    el.textContent = v || (required ? 'Required, not filled' : '—');
+  });
+})();
+</script>
+
+<script src="app.js"></script>
+</div>
+</body>
+</html>
