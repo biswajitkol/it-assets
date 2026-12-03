@@ -2,7 +2,7 @@
 window.dash = (() => {
   const loaders = {}, calcs = {}, drawers = {}, listeners = [];
   let cache = {}, rows = null, columns = [], status = 'loading', message = '';
-  const colors = ['#2f5d8a', '#c8203f', '#3c8d6e', '#d08a1e', '#6b5ca5', '#2a9bb5', '#8a8a85', '#b55d8a'];
+  const colors = [document.documentElement.dataset.theme === 'dark' ? '#5b9bd5' : '#1f4e79', '#c8203f', '#3c8d6e', '#d08a1e', '#6b5ca5', '#2a9bb5', '#8a8a85', '#b55d8a'];
 
   function data(id) {
     if (cache[id]) return cache[id];
@@ -47,6 +47,7 @@ window.dash = (() => {
     draw(name, fn) { if (fn) drawers[name] = fn; runDraw(name); },
     onData(fn) { listeners.push(fn); try { fn(); } catch (e) { console.error(e); } },
     params: () => ({}),
+    _redraw: redrawAll,
     // called by app.js
     _setText(text) {
       cache = {};

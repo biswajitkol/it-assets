@@ -7,35 +7,62 @@
 <title>IT Assets Dashboard · Praxis</title>
 <link rel="icon" href="praxis-logo.png">
 <style>
+/* Theme: light (default) */
 :root {
-  --color-bg: #f5f5f2; --color-panel: #ffffff; --color-fg: #1b1b1b; --color-fg-muted: #5f6166;
-  --color-border-line: #e1e1dc; --color-bad: #b3261e; --color-warn: #9a5800; --color-ok: #1e7b46;
-  --cds-border: #d6d6d0; --cds-chart-grid: #ebebe6; --cds-chart-muted: #b6b6b0; --cds-chart-status-critical: #c8203f;
-  --cds-text-secondary: #66686d; --cds-surface-popover: #ffffff; --cds-shadow-popover: 0 6px 20px rgba(0,0,0,.14);
-  --cds-radius: 8px; --cds-font-weight-medium: 600;
-  --cds-font-size-caption: 12px; --cds-font-size-body: 14px; --cds-font-size-heading: 16px; --cds-font-size-title: 28px;
-  --cds-gap-xs: 4px; --cds-gap-sm: 8px; --cds-gap-md: 12px; --cds-gap-lg: 16px; --cds-gap-xl: 28px;
-  --cds-pad-xs: 4px; --cds-pad-sm: 8px; --cds-pad-md: 12px; --cds-pad-lg: 16px;
+  --color-bg: #e9ecf1; --color-panel: #ffffff; --color-fg: #0f1720; --color-fg-muted: #3f4752;
+  --color-border-line: #d3d8e0; --color-bad: #c0182f; --color-warn: #a15a00; --color-ok: #137a3f;
+  --cds-border: #c9cfd8; --cds-chart-grid: #e3e7ed; --cds-chart-muted: #9aa3af; --cds-chart-status-critical: #c8203f;
+  --cds-text-secondary: #3f4752; --cds-surface-popover: #ffffff; --cds-shadow-popover: 0 8px 24px rgba(15,23,32,.18);
+  --cds-radius: 10px; --cds-font-weight-medium: 600;
+  --cds-font-size-caption: 13px; --cds-font-size-body: 15px; --cds-font-size-heading: 18px; --cds-font-size-title: 32px;
+  --cds-gap-xs: 4px; --cds-gap-sm: 8px; --cds-gap-md: 14px; --cds-gap-lg: 18px; --cds-gap-xl: 28px;
+  --cds-pad-xs: 5px; --cds-pad-sm: 9px; --cds-pad-md: 14px; --cds-pad-lg: 18px;
   --font-anthropic-sans: "Segoe UI", system-ui, -apple-system, Roboto, Arial, sans-serif;
-  --font-anthropic-serif: Georgia, "Times New Roman", serif;
+  --font-anthropic-serif: "Segoe UI", system-ui, -apple-system, Roboto, Arial, sans-serif;
+  --itd-card-shadow: 0 1px 2px rgba(15,23,32,.06), 0 2px 8px rgba(15,23,32,.06);
+  --itd-btn-bg: #ffffff;
+}
+/* Theme: dark */
+html[data-theme="dark"] {
+  --color-bg: #0f1318; --color-panel: #1a2029; --color-fg: #f2f4f7; --color-fg-muted: #b3bac5;
+  --color-border-line: #2e3743; --color-bad: #ff6b7d; --color-warn: #f0a63c; --color-ok: #4cc38a;
+  --cds-border: #3a4452; --cds-chart-grid: #2a323d; --cds-chart-muted: #5d6877; --cds-chart-status-critical: #ff5a6e;
+  --cds-text-secondary: #b3bac5; --cds-surface-popover: #222a35; --cds-shadow-popover: 0 8px 24px rgba(0,0,0,.5);
+  --itd-card-shadow: 0 1px 2px rgba(0,0,0,.4);
+  --itd-btn-bg: #1a2029;
+  color-scheme: dark;
 }
 html, body { margin: 0; background: var(--color-bg); }
-.itd-page { max-width: 1200px; margin: 0 auto; padding: 20px 16px 48px; font-size: 14px; }
-.itd-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 16px; font-family: var(--font-anthropic-sans); font-size: 13px; color: var(--color-fg-muted); }
+.itd-page .itd .itd-card { box-shadow: var(--itd-card-shadow); }
+.itd-page .itd .itd-kpis .itd-card { border-top: 4px solid #1f4e79; }
+.itd-page .itd .itd-kpis .itd-card:nth-child(4) { border-top-color: #c8203f; }
+.itd-page .itd .itd-kpis .itd-card:nth-child(5) { border-top-color: #d08a1e; }
+.itd-page .itd .itd-kpi-value { font-weight: 700; }
+.itd-page .itd h2 { font-weight: 700; }
+.itd-page .itd .itd-brand h1 { font-weight: 700; }
+.itd-page .itd th { color: var(--color-fg); background: var(--color-bg); }
+html[data-theme="dark"] .itd-page .itd .itd-kpis .itd-card { border-top-color: #5b9bd5; }
+html[data-theme="dark"] .itd-page .itd .itd-kpis .itd-card:nth-child(4) { border-top-color: #ff5a6e; }
+html[data-theme="dark"] .itd-page .itd .itd-kpis .itd-card:nth-child(5) { border-top-color: #f0a63c; }
+html[data-theme="dark"] .itd-page .itd .itd-search, html[data-theme="dark"] .itd-page .itd select { background: var(--color-panel); color: var(--color-fg); }
+.itd-page { max-width: 1280px; margin: 0 auto; padding: 20px 20px 48px; font-size: 15px; }
+.itd-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 16px; font-family: var(--font-anthropic-sans); font-size: 14px; color: var(--color-fg-muted); }
 .itd-bar #itd-status { flex: 1 1 260px; min-width: 0; }
 .itd-bar #itd-status[data-kind="bad"] { color: var(--color-bad); }
 .itd-bar #itd-status[data-kind="warn"] { color: var(--color-warn); }
 .itd-bar #itd-user { color: var(--color-fg); font-weight: 600; }
-.itd-bar button, .itd-bar label.itd-open { font: inherit; padding: 5px 12px; border: 1px solid var(--color-border-line); border-radius: 6px; background: #fff; color: var(--color-fg); cursor: pointer; }
+.itd-bar button, .itd-bar label.itd-open { font: inherit; padding: 5px 12px; border: 1px solid var(--color-border-line); border-radius: 6px; background: var(--itd-btn-bg); color: var(--color-fg); cursor: pointer; }
 .itd-bar button.itd-primary { background: #000; color: #fff; border-color: #000; }
+.itd-bar button.itd-primary:hover { background: #333; }
 .itd-bar button:hover, .itd-bar label.itd-open:hover { border-color: #999; }
 .itd-bar input[type=file] { display: none; }
-.dash-skeleton { display: inline-block; min-width: 2.5em; min-height: 1em; border-radius: 4px; background: linear-gradient(90deg, #e9e9e4, #f4f4f0, #e9e9e4); background-size: 200% 100%; animation: itd-sk 1.2s infinite linear; color: transparent !important; }
+.dash-skeleton { display: inline-block; min-width: 2.5em; min-height: 1em; border-radius: 4px; background: linear-gradient(90deg, var(--color-border-line), var(--color-panel), var(--color-border-line)); background-size: 200% 100%; animation: itd-sk 1.2s infinite linear; color: transparent !important; }
 @keyframes itd-sk { to { background-position: -200% 0; } }
 [hidden] { display: none !important; }
 </style>
 </head>
 <body>
+<script>try { if (localStorage.getItem("itd-theme") === "dark") document.documentElement.dataset.theme = "dark"; } catch (e) {}</script>
 <div class="itd-page">
   <div class="itd-bar" role="status">
     <span id="itd-status">Starting…</span>
@@ -43,6 +70,7 @@ html, body { margin: 0; background: var(--color-bg); }
     <button type="button" id="itd-signin" class="itd-primary" hidden>Sign in with Microsoft</button>
     <button type="button" id="itd-refresh" hidden>Refresh</button>
     <label class="itd-open" title="Open an Excel export from your computer">Open Excel file<input type="file" id="itd-file" accept=".xlsx,.xls,.csv"></label>
+    <button type="button" id="itd-theme" title="Switch light / dark">🌙 Dark</button>
     <button type="button" id="itd-signout" hidden>Sign out</button>
   </div>
 <script src="config.js"></script>
@@ -50,7 +78,6 @@ html, body { margin: 0; background: var(--color-bg); }
 <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/@azure/msal-browser@2.39.0/lib/msal-browser.min.js"></script>
 <script>
-// fallback to a local lib folder if the CDN is blocked
 if (!window.d3) document.write('<script src="lib/d3.min.js"><\/script>');
 if (!window.XLSX) document.write('<script src="lib/xlsx.full.min.js"><\/script>');
 if (!window.msal) document.write('<script src="lib/msal-browser.min.js"><\/script>');

@@ -10,6 +10,22 @@
   const say = (text, kind) => { ui.status.textContent = text; ui.status.dataset.kind = kind || ''; };
   const SCOPES = ['Files.Read.All'];
 
+  // ---- light / dark switch (remembered on this browser) ----
+  const themeBtn = $('itd-theme');
+  const paintTheme = () => {
+    const dark = document.documentElement.dataset.theme === 'dark';
+    themeBtn.textContent = dark ? '☀️ Light' : '🌙 Dark';
+    window.dash.colors[0] = dark ? '#5b9bd5' : '#1f4e79';
+    window.dash._redraw();
+  };
+  themeBtn.addEventListener('click', () => {
+    const dark = document.documentElement.dataset.theme !== 'dark';
+    if (dark) document.documentElement.dataset.theme = 'dark'; else delete document.documentElement.dataset.theme;
+    try { localStorage.setItem('itd-theme', dark ? 'dark' : 'light'); } catch (e) {}
+    paintTheme();
+  });
+  paintTheme();
+
   // ---- Excel -> tab-separated text the dashboard reads ----
   function workbookToText(buf) {
     const wb = XLSX.read(buf, {type: 'array', cellNF: true});
