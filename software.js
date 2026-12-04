@@ -84,8 +84,9 @@
     r.name = cols.find((c) => c.name === 'Title') || find(/name|software|product|application/i);
     r.expiry = find(/expir|renew|end date|valid|due|till|until/i, ['date', 'calc']) || find(/expir|renew/i);
     r.start = find(/start|purchase|activ|begin|issue/i, ['date']);
-    r.owner = find(/owner|assign|responsible|managed|contact|user/i, ['person']) || cols.find((c) => c.kind === 'person')
-      || find(/owner|assign|responsible|managed|contact|user ?name/i, ['text', 'choice', 'lookup']);
+    r.assigned = find(/assign|user|used by|allocated/i, ['person', 'text', 'choice', 'lookup']);
+    r.owner = cols.find((c) => c !== r.assigned && /owner|responsible|managed|custodian|admin/i.test(c.displayName) && ['person', 'text', 'choice', 'lookup'].includes(c.kind));
+    if (!r.assigned && !r.owner) r.assigned = cols.find((c) => c.kind === 'person');
     r.type = find(/type|category|kind|license model|plan/i, ['choice', 'text', 'lookup']);
     r.vendor = find(/vendor|publisher|manufacturer|supplier|provider|company|brand/i, ['text', 'choice', 'lookup']);
     r.dept = find(/department|dept|team/i, ['text', 'choice', 'lookup']);
@@ -126,7 +127,7 @@
       const days = exp ? Math.round((new Date(exp.getFullYear(), exp.getMonth(), exp.getDate()) - today) / 864e5) : null;
       const st = days == null ? 'nodate' : days < 0 ? 'expired' : days <= 30 ? 'due30' : days <= 90 ? 'due90' : 'active';
       return {i, vals, name: asText(get('name')) || '(no name)', type: asText(get('type')), vendor: asText(get('vendor')),
-        owner: asText(get('owner')), dept: asText(get('dept')), cost: typeof get('cost') === 'number' ? get('cost') : parseFloat(String(get('cost')).replace(/[^\d.]/g, '')) || null,
+        assigned: asText(get('assigned')), owner: asText(get('owner')), dept: asText(get('dept')), cost: typeof get('cost') === 'number' ? get('cost') : parseFloat(String(get('cost')).replace(/[^\d.]/g, '')) || null,
         seats: get('seats'), expiry: exp || null, days, st};
     }).filter((r) => Object.values(r.vals).some((v) => v !== '' && v != null));
     Object.assign(state, {cols, roles, items: rows});
@@ -175,8 +176,8 @@
   }
   function drawCharts() {
     const r = state.roles;
-    const key = r.type ? 'type' : r.vendor ? 'vendor' : 'owner';
-    $('swChartTitle').textContent = key === 'type' ? 'By type' : key === 'vendor' ? 'By vendor' : 'By owner';
+    const key = r.type ? 'type' : r.dept ? 'dept' : 'vendor';
+    $('swChartTitle').textContent = key === 'type' ? 'By type' : key === 'dept' ? 'By department' : 'By vendor';
     const m = new Map();
     state.items.forEach((x) => { const k = x[key] || 'Not recorded'; m.set(k, (m.get(k) || 0) + 1); });
     bars($('swChart'), [...m].map(([label, n]) => ({label, n})).sort((a, b) => b.n - a.n).slice(0, 15),
@@ -191,15 +192,15 @@
   const STL = {expired: 'Expired', due30: 'Renew ≤ 30 days', due90: 'Renew ≤ 90 days', active: 'Active', nodate: 'No date'};
   function drawHead() {
     const r = state.roles;
-    const h = ['Name', r.type && 'Type', r.vendor && 'Vendor', r.owner && 'Owner / assigned to', r.dept && 'Department', r.seats && 'Seats', r.expiry && 'Expiry', r.expiry && 'Days left', 'Status'].filter(Boolean);
+    const h = ['Name', r.type && 'Type', r.assigned && 'Assigned to', r.dept && 'Department', r.owner && 'Owner', r.expiry && 'Expiry date', r.expiry && 'Days left', r.cost && 'Cost', 'Status'].filter(Boolean);
     const tr = document.createElement('tr');
-    h.forEach((t) => { const th = document.createElement('th'); th.textContent = t; if (/Seats|Days/.test(t)) th.className = 'itd-num'; tr.appendChild(th); });
+    h.forEach((t) => { const th = document.createElement('th'); th.textContent = t; if (/Cost|Days/.test(t)) th.className = 'itd-num'; tr.appendChild(th); });
     $('swHead').innerHTML = ''; $('swHead').appendChild(tr);
   }
   function filtered() {
     const q = $('swSearch').value.trim().toLowerCase(), f = $('swFilter').value;
     return state.items.filter((x) => (!f || x.st === f || (f === 'due90' && x.st === 'due30'))
-      && (!q || [x.name, x.type, x.vendor, x.owner, x.dept, ...Object.values(x.vals).map((v) => asText(v))].join(' ').toLowerCase().includes(q)));
+      && (!q || [x.name, x.type, x.vendor, x.assigned, x.owner, x.dept, ...Object.values(x.vals).map((v) => asText(v))].join(' ').toLowerCase().includes(q)));
   }
   function drawRows() {
     const r = state.roles, tb = $('swRows'); tb.innerHTML = '';
@@ -209,9 +210,9 @@
       const tr = document.createElement('tr'); if (state.sel === x) tr.className = 'sel';
       const td = (t, num) => { const c = document.createElement('td'); c.textContent = t == null || t === '' ? '—' : t; if (num) c.className = 'itd-num'; tr.appendChild(c); return c; };
       td(x.name).style.fontWeight = '600';
-      if (r.type) td(x.type); if (r.vendor) td(x.vendor); if (r.owner) td(x.owner); if (r.dept) td(x.dept);
-      if (r.seats) td(x.seats, true);
+      if (r.type) td(x.type); if (r.assigned) td(x.assigned); if (r.dept) td(x.dept); if (r.owner) td(x.owner);
       if (r.expiry) { td(fmtD(x.expiry)); td(x.days == null ? '' : x.days, true); }
+      if (r.cost) td(x.cost ? inr.format(x.cost) : '', true);
       const c = td(''); c.textContent = ''; const p = document.createElement('span'); p.className = 'sw-pill st-' + x.st; p.textContent = STL[x.st]; c.appendChild(p);
       tr.onclick = () => openItem(x);
       tb.appendChild(tr);
@@ -222,19 +223,21 @@
     const r = state.roles, it = state.items, parts = [];
     if (r.expiry) { const n = it.filter((x) => !x.expiry).length; if (n) parts.push([n, 'no expiry / renewal date']); }
     else parts.push(['!', 'no expiry or renewal date column was found in the list']);
-    if (r.owner) { const n = it.filter((x) => !x.owner).length; if (n) parts.push([n, 'no owner / assigned person']); }
-    else parts.push(['!', 'no owner or assigned-to column was found']);
-    if (r.vendor) { const n = it.filter((x) => !x.vendor).length; if (n) parts.push([n, 'no vendor']); }
+    const need = [['type', 'Type', 'no type'], ['assigned', 'Assigned To', 'no assigned user'], ['dept', 'Department', 'no department'], ['owner', 'Owner', 'no owner'], ['cost', 'Cost', 'no cost']];
+    need.forEach(([k, col, txt]) => {
+      if (!r[k]) parts.push(['!', `no "${col}" column was found in the list`]);
+      else { const n = it.filter((x) => !x[k]).length; if (n) parts.push([n, txt]); }
+    });
     const el = $('swGaps'); el.innerHTML = '';
-    if (!parts.length) { el.textContent = 'Every item has an expiry date, an owner and a vendor.'; return; }
+    if (!parts.length) { el.textContent = 'Every item has all the key details filled in.'; return; }
     el.append('To fill in SharePoint: ');
-    parts.forEach(([n, t], i) => { const b = document.createElement('b'); b.textContent = n === '!' ? '' : n + ' '; el.append(b, (n === '!' ? '' : 'items with ') + t + (i < parts.length - 1 ? ' · ' : '.')); });
+    parts.forEach(([n, t], i) => { const b = document.createElement('b'); b.textContent = n === '!' ? '' : n + ' '; el.append(b, (n === '!' ? '' : (n === 1 ? 'item with ' : 'items with ')) + t + (i < parts.length - 1 ? ' · ' : '.')); });
   }
   function openItem(x) {
     state.sel = x;
     $('sw-detail').hidden = false;
     $('swDTitle').textContent = x.name;
-    $('swDSub').textContent = [x.type, x.vendor, STL[x.st] + (x.days != null ? (x.days < 0 ? ` (${-x.days} days ago)` : ` (${x.days} days left)`) : '')].filter(Boolean).join(' · ');
+    $('swDSub').textContent = [x.type, x.assigned && 'Assigned to ' + x.assigned, STL[x.st] + (x.days != null ? (x.days < 0 ? ` (${-x.days} days ago)` : ` (${x.days} days left)`) : '')].filter(Boolean).join(' · ');
     const dl = $('swDList'); dl.innerHTML = '';
     state.cols.forEach((c) => {
       const v = x.vals[c.name];
