@@ -78,18 +78,26 @@
     return c.dateTime ? 'date' : c.currency ? 'money' : c.number ? 'number' : c.boolean ? 'bool' : c.personOrGroup ? 'person'
       : c.choice ? 'choice' : c.lookup ? 'lookup' : c.hyperlinkOrPicture ? 'link' : c.calculated ? 'calc' : 'text';
   }
-  function pickRoles(cols) {
-    const find = (re, kinds) => cols.find((c) => re.test(c.displayName) && (!kinds || kinds.includes(c.kind)));
+  function pickRoles(cols, fieldsList) {
+    const filled = (c) => fieldsList.filter((f) => { const v = f[c.name]; return v != null && v !== '' && !(Array.isArray(v) && !v.length); }).length
+      + fieldsList.filter((f) => f[c.name + 'LookupId'] != null).length;
+    const best = (list) => list.filter((c) => filled(c) > 0).sort((a, b) => filled(b) - filled(a))[0] || list[0];
+    const find = (re, kinds) => best(cols.filter((c) => re.test(c.displayName) && (!kinds || kinds.includes(c.kind))));
     const r = {};
-    r.name = cols.find((c) => c.name === 'Title') || find(/name|software|product|application/i);
-    r.expiry = find(/expir|renew|end date|valid|due|till|until/i, ['date', 'calc']) || find(/expir|renew/i);
-    r.start = find(/start|purchase|activ|begin|issue/i, ['date']);
+    const nameRe = /name|software|product|application|licen[cs]e|title|subscription|tool/i;
+    const nameCands = cols.filter((c) => (c.name === 'Title' || nameRe.test(c.displayName)) && ['text', 'choice', 'lookup', 'calc'].includes(c.kind)
+      && !/type|key|code|status|model|number|no\.?$|count|vendor|user|assign|owner|department/i.test(c.displayName));
+    r.name = nameCands.filter((c) => filled(c) > 0).sort((a, b) => (/name/i.test(b.displayName) - /name/i.test(a.displayName)) || filled(b) - filled(a))[0]
+      || cols.filter((c) => c.kind === 'text').sort((a, b) => filled(b) - filled(a))[0];
+    r.start = find(/start|purchase|activ|begin|issue|bought|order/i, ['date']);
+    r.expiry = find(/expir|renew|end|valid|due|till|until|exp\b|exp\.|deadline/i, ['date', 'calc'])
+      || best(cols.filter((c) => c.kind === 'date' && c !== r.start));
     r.assigned = find(/assign|user|used by|allocated/i, ['person', 'text', 'choice', 'lookup']);
     r.owner = cols.find((c) => c !== r.assigned && /owner|responsible|managed|custodian|admin/i.test(c.displayName) && ['person', 'text', 'choice', 'lookup'].includes(c.kind));
     if (!r.assigned && !r.owner) r.assigned = cols.find((c) => c.kind === 'person');
     r.type = find(/type|category|kind|license model|plan/i, ['choice', 'text', 'lookup']);
     r.vendor = find(/vendor|publisher|manufacturer|supplier|provider|company|brand/i, ['text', 'choice', 'lookup']);
-    r.dept = find(/department|dept|team/i, ['text', 'choice', 'lookup']);
+    r.dept = find(/department|dept|team|division|school|section/i, ['text', 'choice', 'lookup']);
     r.cost = find(/cost|price|amount|value|fee|charge/i, ['money', 'number', 'calc']);
     r.seats = find(/seat|qty|quantity|licen[cs]es?|count|no\.? of|users/i, ['number']);
     r.status = find(/status|state/i, ['choice', 'text']);
@@ -117,7 +125,7 @@
   function render(rawCols, fieldsList, users) {
     const cols = rawCols.filter((c) => !c.hidden && !SKIP.has(c.name) && (!c.readOnly || c.name === 'Title' || c.calculated))
       .map((c) => ({...c, kind: kind(c)}));
-    const roles = pickRoles(cols);
+    const roles = pickRoles(cols, fieldsList);
     const rows = fieldsList.map((f, i) => {
       const vals = {};
       cols.forEach((c) => { vals[c.name] = value(f, c, users); });
@@ -130,12 +138,13 @@
         assigned: asText(get('assigned')), owner: asText(get('owner')), dept: asText(get('dept')), cost: typeof get('cost') === 'number' ? get('cost') : parseFloat(String(get('cost')).replace(/[^\d.]/g, '')) || null,
         seats: get('seats'), expiry: exp || null, days, st};
     }).filter((r) => Object.values(r.vals).some((v) => v !== '' && v != null));
-    Object.assign(state, {cols, roles, items: rows});
+    const used = cols.filter((c) => rows.some((x) => x.vals[c.name] !== '' && x.vals[c.name] != null));
+    Object.assign(state, {cols: used, roles, items: rows});
     document.body.classList.add('itd-sw-on');
     msg(rows.length ? '' : 'The Software / License list is empty. Add items in SharePoint and press Refresh.');
     $('swBody').hidden = !rows.length;
     if (!rows.length) return;
-    drawKpis(); drawCharts(); drawHead(); drawRows(); drawGaps();
+    drawKpis(); drawCharts(); drawHead(); drawRows(); drawGaps(); drawMap();
   }
 
   function card(label, value, note, cls) {
@@ -232,6 +241,19 @@
     if (!parts.length) { el.textContent = 'Every item has all the key details filled in.'; return; }
     el.append('To fill in SharePoint: ');
     parts.forEach(([n, t], i) => { const b = document.createElement('b'); b.textContent = n === '!' ? '' : n + ' '; el.append(b, (n === '!' ? '' : (n === 1 ? 'item with ' : 'items with ')) + t + (i < parts.length - 1 ? ' · ' : '.')); });
+  }
+  function drawMap() {
+    const el = $('swMap'); if (!el) return;
+    const label = {name: 'Name', type: 'Type', assigned: 'Assigned to', dept: 'Department', owner: 'Owner', expiry: 'Expiry date', cost: 'Cost', start: 'Start / purchase date', vendor: 'Vendor'};
+    const body = el.querySelector('tbody'); body.innerHTML = '';
+    state.cols.forEach((c) => {
+      const role = Object.keys(label).find((k) => state.roles[k] === c);
+      const tr = document.createElement('tr');
+      [c.displayName, c.kind, role ? label[role] : '—'].forEach((v) => { const td = document.createElement('td'); td.textContent = v; tr.appendChild(td); });
+      body.appendChild(tr);
+    });
+    const miss = Object.keys(label).filter((k) => !state.roles[k]).map((k) => label[k]);
+    el.querySelector('.sw-miss').textContent = miss.length ? 'Not found in the list: ' + miss.join(', ') + '.' : 'Every dashboard field was found.';
   }
   function openItem(x) {
     state.sel = x;
