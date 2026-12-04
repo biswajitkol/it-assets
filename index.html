@@ -209,6 +209,78 @@ if (!window.msal) document.write('<script src="lib/msal-browser.min.js"><\/scrip
     </div>
   </section>
 
+
+<style>
+.itd-sw-on #licNote { display: none !important; }
+.sw .sw-top { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-start; gap: var(--cds-gap-md); }
+.sw .sw-msg { font-size: var(--cds-font-size-body); color: var(--color-fg-muted); margin: var(--cds-gap-sm) 0; }
+.sw .sw-msg[data-kind="bad"] { color: var(--color-bad); }
+.sw .sw-kpis { margin: var(--cds-gap-md) 0 var(--cds-gap-lg); }
+.sw .sw-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: var(--cds-gap-lg); margin-bottom: var(--cds-gap-lg); }
+.sw h3 { font-size: var(--cds-font-size-body); margin: 0 0 var(--cds-gap-sm); font-weight: 700; }
+.sw .sw-bars { display: grid; grid-template-columns: minmax(80px, max-content) 1fr auto; gap: 6px 10px; align-items: center; font-size: var(--cds-font-size-caption); }
+.sw .sw-bars .lbl { text-align: right; color: var(--color-fg-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 220px; }
+.sw .sw-bars .track { height: 16px; }
+.sw .sw-bars .fill { height: 16px; border-radius: 3px; background: var(--sw-bar, #1f4e79); min-width: 3px; cursor: pointer; }
+.sw .sw-bars .fill:hover { opacity: .8; }
+html[data-theme="dark"] .sw { --sw-bar: #5b9bd5; }
+.sw .sw-pill { display: inline-block; padding: 1px 9px; border-radius: 999px; font-size: var(--cds-font-size-caption); font-weight: 600; white-space: nowrap; border: 1px solid currentColor; }
+.sw .st-expired { color: var(--color-bad); }
+.sw .st-due30 { color: var(--color-bad); }
+.sw .st-due90 { color: var(--color-warn); }
+.sw .st-active { color: var(--color-ok); }
+.sw .st-nodate { color: var(--color-fg-muted); }
+.sw .sw-select { font: inherit; font-size: var(--cds-font-size-body); padding: var(--cds-pad-xs) var(--cds-pad-sm); border: 1px solid var(--color-border-line); border-radius: var(--cds-radius); background: var(--color-panel); color: var(--color-fg); }
+.sw tbody tr { cursor: pointer; }
+.sw tbody tr:hover td { background: var(--color-bg); }
+.sw tr.sel td { background: var(--color-bg); box-shadow: inset 0 -2px 0 #c8203f; }
+.sw .sw-gaps { font-size: var(--cds-font-size-caption); color: var(--color-fg-muted); margin: var(--cds-gap-sm) 0 0; }
+.sw .sw-gaps b { color: var(--color-bad); }
+.sw .sw-link { color: inherit; }
+</style>
+<section id="software" class="itd-card sw" hidden>
+  <div class="sw-top">
+    <div>
+      <h2>Software, licenses &amp; subscriptions</h2>
+      <p class="itd-sub" id="swSub" style="margin:0">Digital assets from the <a class="sw-link" id="swListLink" target="_blank" rel="noopener">Software / License list</a> in IT Portal. Click a row to see every detail.</p>
+    </div>
+  </div>
+  <p class="sw-msg" id="swMsg">Loading the Software / License list…</p>
+  <div id="swBody" hidden>
+    <div class="itd-kpis sw-kpis" id="swKpis"></div>
+    <div class="sw-grid">
+      <div><h3 id="swChartTitle">By type</h3><div class="sw-bars" id="swChart"></div></div>
+      <div><h3>Renewals coming up</h3><div class="sw-bars" id="swSoon"></div></div>
+    </div>
+    <div class="itd-detail" id="sw-detail" hidden>
+      <div class="itd-detail-head">
+        <div><p class="itd-detail-title" id="swDTitle"></p><p class="itd-note" id="swDSub" style="margin-top:4px"></p></div>
+        <button type="button" class="itd-btn" id="swDClose">Close</button>
+      </div>
+      <dl id="swDList" style="margin-top:12px"></dl>
+    </div>
+    <div class="itd-controls">
+      <input type="search" class="itd-search" id="swSearch" placeholder="Search software, vendor, owner…" aria-label="Search software">
+      <select class="sw-select" id="swFilter" aria-label="Filter by renewal status">
+        <option value="">All items</option>
+        <option value="expired">Expired</option>
+        <option value="due30">Renew within 30 days</option>
+        <option value="due90">Renew within 90 days</option>
+        <option value="active">Active</option>
+        <option value="nodate">No expiry date</option>
+      </select>
+    </div>
+    <p class="itd-note" id="swCount" style="margin:0 0 8px"></p>
+    <div class="itd-tablewrap">
+      <table>
+        <thead id="swHead"></thead>
+        <tbody id="swRows"></tbody>
+      </table>
+    </div>
+    <p class="sw-gaps" id="swGaps"></p>
+  </div>
+</section>
+
   <section id="where">
     <div class="itd-grid2">
       <div class="itd-card" id="card-location">
@@ -790,6 +862,7 @@ dash.calc('gapAssets', {inputs: ['gaps'], title: 'Assets missing required detail
 })();
 </script>
 
+<script src="software.js"></script>
 <script src="app.js"></script>
 </div>
 </body>

@@ -130,6 +130,25 @@
       window.dash._setStatus('error', e.message);
       say(e.message, 'bad');
     }
+    loadSoftware(account);
+  }
+
+  // Software / License list (needs the Sites.Read.All permission)
+  const SW_SCOPES = ['Sites.Read.All'];
+  function loadSoftware(account) {
+    if (!window.itdSoftware) return;
+    const swCfg = Object.assign({
+      siteHost: 'praxisfoundation.sharepoint.com',
+      sitePath: '/sites/ITPortal',
+      softwareListPath: '/Lists/Software%20%20License',
+      softwareListTitle: 'Software / License',
+      softwareListLink: 'https://praxisfoundation.sharepoint.com/sites/ITPortal/Lists/Software%20%20License/AllItems.aspx',
+    }, cfg);
+    const getToken = async (interactive) => {
+      if (interactive) { await pca.acquireTokenRedirect({scopes: SW_SCOPES, account}); return new Promise(() => {}); }
+      return (await pca.acquireTokenSilent({scopes: SW_SCOPES, account})).accessToken;
+    };
+    window.itdSoftware.load(getToken, swCfg);
   }
 
   ui.signin.addEventListener('click', () => pca.loginRedirect({scopes: SCOPES}));
