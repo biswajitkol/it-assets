@@ -125,11 +125,82 @@
       if (!f.ok) throw new Error(`Download failed (${f.status}).`);
       const when = item.lastModifiedDateTime ? new Date(item.lastModifiedDateTime).toLocaleString('en-IN', {dateStyle: 'medium', timeStyle: 'short'}) : '';
       const who = item.lastModifiedBy && item.lastModifiedBy.user ? item.lastModifiedBy.user.displayName : '';
-      loadBuffer(await f.arrayBuffer(), `file updated ${when}${who ? ' by ' + who : ''}`);
+      loadBuffer(await f.arrayBuffer(), `from IT_Assets.xlsx, file updated ${when}${who ? ' by ' + who : ''}`);
     } catch (e) {
       window.dash._setStatus('error', e.message);
       say(e.message, 'bad');
     }
+  }
+
+  // ---- IT_Assets list, read live (falls back to the Excel file) ----
+  const GRAPH = 'https://graph.microsoft.com/v1.0';
+  async function gget(url, tok) {
+    const r = await fetch(url.startsWith('http') ? url : GRAPH + url, {headers: {Authorization: 'Bearer ' + tok}});
+    if (!r.ok) { const e = new Error(`SharePoint answered ${r.status}`); e.status = r.status; throw e; }
+    return r.json();
+  }
+  async function gall(url, tok) {
+    const out = []; let next = url;
+    while (next) { const j = await gget(next, tok); out.push(...(j.value || [])); next = j['@odata.nextLink']; }
+    return out;
+  }
+  const SITE = Object.assign({siteHost: 'praxisfoundation.sharepoint.com', sitePath: '/sites/ITPortal', assetListPath: '/Lists/IT_Assets'}, cfg);
+  const pad = (n) => String(n).padStart(2, '0');
+  function cellText(f, c, users) {
+    let v = f[c.name];
+    if ((c.personOrGroup || c.lookup) && v == null && f[c.name + 'LookupId'] != null) return [].concat(f[c.name + 'LookupId']).map((x) => users[x] || '').join(', ');
+    if (v == null || v === '') return '';
+    if (Array.isArray(v)) return v.map((x) => (typeof x === 'object' ? x.LookupValue || x.Description || '' : x)).join(', ');
+    if (typeof v === 'object') return v.Description || v.Url || v.LookupValue || '';
+    if (typeof v === 'boolean') return v ? 'TRUE' : 'FALSE';
+    if (c.dateTime && /^\d{4}-\d\d-\d\dT/.test(v)) { const d = new Date(v); return `${d.getMonth() + 1}/${d.getDate()}/${d.getFullYear()}`; }
+    return String(v).replace(/<[^>]*>/g, ' ').replace(/&nbsp;/g, ' ').replace(/[\t\r\n]+/g, ' ').trim();
+  }
+  async function loadAssetsFromList(account) {
+    window.dash._setStatus('loading');
+    say('Loading the IT Assets list from SharePoint…');
+    let tok;
+    try { tok = (await pca.acquireTokenSilent({scopes: SW_SCOPES, account})).accessToken; }
+    catch (e) { return loadFromSharePoint(account); }
+    try {
+      const site = await gget(`/sites/${SITE.siteHost}:${SITE.sitePath}?$select=id`, tok);
+      const lists = await gall(`/sites/${site.id}/lists?$select=id,displayName,webUrl&$top=200`, tok);
+      const want = decodeURIComponent(SITE.assetListPath).toLowerCase();
+      const list = lists.find((l) => decodeURIComponent(l.webUrl || '').toLowerCase().endsWith(want));
+      if (!list) throw Object.assign(new Error('The IT_Assets list was not found in IT Portal.'), {status: 404});
+      const [cols, items] = await Promise.all([
+        gall(`/sites/${site.id}/lists/${list.id}/columns`, tok),
+        gall(`/sites/${site.id}/lists/${list.id}/items?expand=fields&$top=500`, tok),
+      ]);
+      const shown = cols.filter((c) => !c.hidden && c.displayName);
+      if (!shown.some((c) => c.displayName.trim() === 'Asset type')) throw new Error('The IT_Assets list has no "Asset type" column.');
+      let users = {};
+      if (shown.some((c) => c.personOrGroup)) {
+        try {
+          const u = await gall(`/sites/${site.id}/lists/${encodeURIComponent('User Information List')}/items?expand=fields(select=Title,EMail)&$top=999`, tok);
+          u.forEach((x) => { users[x.id] = x.fields && (x.fields.Title || x.fields.EMail); });
+        } catch (e) { users = {}; }
+      }
+      const lines = ['\t' + shown.map((c) => c.displayName.trim()).join('\t') + '\t'];
+      items.forEach((it) => {
+        const f = it.fields || {};
+        const cells = shown.map((c) => cellText(f, c, users));
+        if (cells.some((x) => x)) lines.push('\t' + cells.join('\t') + '\t');
+      });
+      let last = null, who = '';
+      items.forEach((it) => { if (it.lastModifiedDateTime && (!last || it.lastModifiedDateTime > last)) { last = it.lastModifiedDateTime; who = it.lastModifiedBy && it.lastModifiedBy.user ? it.lastModifiedBy.user.displayName : ''; } });
+      const when = last ? new Date(last).toLocaleString('en-IN', {dateStyle: 'medium', timeStyle: 'short'}) : '';
+      const n = window.dash._setText(lines.join('\n'));
+      if (n < 0) throw new Error('The IT_Assets list could not be read.');
+      say(`${n.toLocaleString('en-IN')} assets · live from the IT_Assets list${when ? ` · last change ${when}${who ? ' by ' + who : ''}` : ''}`, 'ok');
+    } catch (e) {
+      console.warn('IT_Assets list read failed, using the Excel file instead:', e);
+      await loadFromSharePoint(account);
+      if (ui.status.dataset.kind === 'ok') ui.status.textContent += ' (the live list could not be read: ' + e.message + ')';
+    }
+  }
+  async function loadAll(account) {
+    await loadAssetsFromList(account);
     loadSoftware(account);
   }
 
@@ -164,8 +235,8 @@
     pca.setActiveAccount(account);
     ui.user.textContent = account.name || account.username;
     show(ui.user, true); show(ui.refresh, true); show(ui.signout, true); show(ui.signin, false);
-    ui.refresh.onclick = () => loadFromSharePoint(account);
+    ui.refresh.onclick = () => loadAll(account);
     ui.signout.onclick = () => pca.logoutRedirect({account});
-    loadFromSharePoint(account);
+    loadAll(account);
   }).catch((e) => { say('Sign-in failed: ' + (e.errorMessage || e.message), 'bad'); show(ui.signin, true); });
 })();
